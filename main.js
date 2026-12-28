@@ -145,7 +145,7 @@
  /* ---------- Hero scope ---------- */
  const canvas = document.getElementById('scope');
  const ctx = canvas.getContext('2d');
- const MUSTARD = '#D9A93B';
+ const MUSTARD = '#E0AE3C';
  let w = 0, h = 0, phase = 0, raf = 0, visible = true, last = 0;
  const size = () => {
   const r = canvas.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1);
@@ -195,34 +195,47 @@
  addEventListener('resize', size, { passive: true });
  size();
 
- /* ---------- Rack: patching lights the module and reshapes the trace beside Projects ---------- */
- const modules = [...document.querySelectorAll('.module')];
- state.patchWave = 'square';
- modules.forEach(mod => mod.querySelector('.patch').addEventListener('click', () => {
-  modules.forEach(m => {
-   const on = m === mod, btn = m.querySelector('.patch');
-   m.classList.toggle('patched', on);
-   btn.setAttribute('aria-pressed', String(on));
-   btn.querySelector('.patch-text').textContent = on ? 'Patched' : 'Patch';
-  });
-  state.patchWave = mod.dataset.wave;
-  wakeTrace();
- }));
+ /* ---------- Gameplay clip ----------
+    The file is fetched only when the card is near the viewport. It pauses off screen.
+    With reduced motion nothing loads or plays until the play button is pressed. */
+ const clip = document.getElementById('clip');
+ const video = clip.querySelector('video');
+ const clipBtn = clip.querySelector('.clip-btn');
+ let stopped = false; // true once the visitor pauses it themselves
+ const playClip = () => {
+  if (!video.src) video.src = video.dataset.src;
+  video.muted = true;
+  const p = video.play();
+  if (p) p.catch(() => {}); // autoplay refused: the play button stays up
+ };
+ const showClip = () => {
+  clip.classList.toggle('playing', !video.paused);
+  clipBtn.setAttribute('aria-label', video.paused ? 'Play gameplay clip' : 'Pause gameplay clip');
+ };
+ video.addEventListener('play', showClip);
+ video.addEventListener('pause', showClip);
+ clipBtn.addEventListener('click', () => { if (video.paused) { stopped = false; playClip(); } else { stopped = true; video.pause(); } });
+ if ('IntersectionObserver' in window) new IntersectionObserver(([e]) => {
+  if (!e.isIntersecting) video.pause();
+  else if (!reduced.matches && !stopped) playClip();
+ }, { rootMargin: '300px 0px' }).observe(clip);
+ reduced.addEventListener && reduced.addEventListener('change', () => { if (reduced.matches) video.pause(); });
 
+ // Collapsed details open for print, so a printed page has everything.
+ addEventListener('beforeprint', () => document.querySelectorAll('details').forEach(d => { d.open = true; }));
 
  /* ---------- Live trace ----------
     The spine is resampled into points every ~2px, each with its arc length and a normal.
     Each frame draws only the points inside the viewport, displaced along their normal by:
-    an idle wave, the patched module's wave beside Projects, and any notes travelling down the page. */
+    an idle wave and any notes travelling down the page. */
  const traceCanvas = document.createElement('canvas');
  traceCanvas.className = 'trace-canvas';
  traceCanvas.setAttribute('aria-hidden', 'true');
  document.body.appendChild(traceCanvas);
  const tctx = traceCanvas.getContext('2d');
- const projects = document.getElementById('projects').querySelector('.rail');
- let pts = [], total = 0, railTop = 0, railBottom = 0, proj = { top: 0, bottom: 0 }, traceRaf = 0, tw = 0, th = 0;
+ let pts = [], total = 0, railTop = 0, railBottom = 0, traceRaf = 0, tw = 0, th = 0;
  const pulses = [];
- const INK = '#2B2A26', TERRA = '#C2643C';
+ const WIRE = '#BD861B';
  const SPEED = .9, DELAY = 140, SPAN = 280; // px per ms, ms before the signal leaves the jack, pulse length in px
 
  const sizeTrace = () => {
@@ -249,8 +262,6 @@
    p.nx = -ty / len; p.ny = tx / len;
   });
   railTop = hy + r; railBottom = ey;
-  const pr = projects.getBoundingClientRect();
-  proj = { top: pr.top + scrollY, bottom: pr.bottom + scrollY };
   sizeTrace();
   document.documentElement.classList.add('trace-live');
   wakeTrace();
@@ -262,13 +273,7 @@
  const offset = (p, t) => {
   const ends = smooth(Math.min(p.s, total - p.s) / 40);
   const live = !reduced.matches;
-  let d = 2.2 * Math.sin(2 * Math.PI * (p.s / 90 - (live ? t * .00035 : 0)));
-  // Beside Projects the trace carries the patched module's waveform.
-  if (p.y > proj.top && p.y < proj.bottom && p.y > railTop) {
-   const k = smooth((p.y - proj.top) / 60) * smooth((proj.bottom - p.y) / 60);
-   const m = state.patchWave === 'flat' ? (live ? (Math.random() - .5) * 1.6 : 0) : 7 * shape(state.patchWave, p.s / 44 - (live ? t * .0006 : 0));
-   d += (m - d) * k;
-  }
+  const d = 2.2 * Math.sin(2 * Math.PI * (p.s / 90 - (live ? t * .00035 : 0)));
   let pulse = 0;
   for (const q of pulses) {
    const front = (t - q.t0 - DELAY) * SPEED, dist = front - p.s;
@@ -294,13 +299,13 @@
   tctx.lineJoin = 'round'; tctx.lineCap = 'round';
   tctx.beginPath();
   seg.forEach((q, j) => j ? tctx.lineTo(q.x, q.y) : tctx.moveTo(q.x, q.y));
-  tctx.strokeStyle = INK; tctx.lineWidth = 2; tctx.stroke();
-  // Notes in flight are drawn again in terracotta so the travelling signal reads clearly.
+  tctx.strokeStyle = WIRE; tctx.lineWidth = 2.5; tctx.stroke();
+  // Notes in flight are drawn again, thicker, so the travelling signal reads clearly.
   if (pulses.length) {
    tctx.beginPath();
    let on = false;
    seg.forEach(q => { if (q.pulse > .35) { on ? tctx.lineTo(q.x, q.y) : tctx.moveTo(q.x, q.y); on = true; } else on = false; });
-   tctx.strokeStyle = TERRA; tctx.lineWidth = 2.6; tctx.stroke();
+   tctx.strokeStyle = WIRE; tctx.lineWidth = 5; tctx.stroke();
   }
   // The probe follows the reader down the rail.
   const py = scrollY + th * .45;
@@ -308,10 +313,10 @@
    const p = pts[indexAt(py)], o = offset(p, t);
    const x = p.x + p.nx * o.d - scrollX, y = py - scrollY;
    tctx.beginPath(); tctx.moveTo(x - 13, y); tctx.lineTo(x - 8, y); tctx.moveTo(x + 8, y); tctx.lineTo(x + 13, y);
-   tctx.strokeStyle = INK; tctx.lineWidth = 1.5; tctx.stroke();
+   tctx.strokeStyle = WIRE; tctx.lineWidth = 1.5; tctx.stroke();
    tctx.beginPath(); tctx.arc(x, y, 5.5, 0, Math.PI * 2);
-   tctx.fillStyle = '#F4EFE3'; tctx.fill();
-   tctx.strokeStyle = TERRA; tctx.lineWidth = 2.5; tctx.stroke();
+   tctx.fillStyle = '#F7F8F5'; tctx.fill();
+   tctx.strokeStyle = WIRE; tctx.lineWidth = 2.5; tctx.stroke();
   }
  };
  const traceFrame = t => {
@@ -351,37 +356,7 @@
  };
  if ('ResizeObserver' in window) new ResizeObserver(routeSpine).observe(main);
  addEventListener('resize', routeSpine, { passive: true });
+ document.querySelectorAll('details').forEach(d => d.addEventListener('toggle', routeSpine));
  document.fonts && document.fonts.ready.then(routeSpine);
  routeSpine();
- /* ---------- Music dock: loads Spotify only when opened, and minimizing keeps it playing ---------- */
- const dockBtn = document.getElementById('dock-btn');
- const dockPanel = document.getElementById('dock-panel');
- const dockLabel = dockBtn.querySelector('.dock-label');
- // Spotify's embed sometimes renders "Page not found" and never posts its ready message,
- // so if no ready arrives in time, load a fresh frame (a few tries at most).
- const EMBED = 'https://open.spotify.com/embed/artist/08GQAI4eElDnROBrJRGE0X';
- let dockFrame = null, dockReady = false, dockTries = 0;
- addEventListener('message', e => {
-  if (dockFrame && e.source === dockFrame.contentWindow && /"type":"ready"|type.?:.?ready/.test(typeof e.data === 'string' ? e.data : JSON.stringify(e.data))) dockReady = true;
- });
- function loadDockFrame() {
-  dockReady = false;
-  dockTries++;
-  const f = document.createElement('iframe');
-  f.title = 'Spotify player: Fleetwood Mac top tracks';
-  f.src = EMBED;
-  f.allow = 'autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture';
-  if (dockFrame) dockFrame.replaceWith(f); else dockPanel.querySelector('.dock-frame').append(f);
-  dockFrame = f;
-  setTimeout(() => { if (!dockReady && dockFrame === f && dockTries < 5) loadDockFrame(); }, 4500);
- }
- function setDock(open) {
-  if (open && !dockFrame) loadDockFrame();
-  dockPanel.classList.toggle('shut', !open);
-  dockBtn.setAttribute('aria-expanded', open);
-  dockBtn.classList.toggle('on', open || dockBtn.classList.contains('on'));
-  dockLabel.textContent = open ? 'Hide player' : 'Show player';
- }
- dockBtn.addEventListener('click', () => setDock(dockPanel.classList.contains('shut')));
- document.getElementById('dock-x').addEventListener('click', () => { setDock(false); dockBtn.focus(); });
 })();
